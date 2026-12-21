@@ -246,12 +246,15 @@ let requested = 0;
 let reported = 0;
 async function refresh() {
   const sequence = ++requested;
+  // A concurrent read can advance the screen while this GET is in flight.
+  // Only a revision already stale at dispatch indicates a regression.
+  const revisionAtStart = revision;
   let online = false;
   try {
     const snapshot = await request("state");
     if (!Number.isInteger(snapshot.revision)) throw new Error("Missing revision");
     render(snapshot);
-    online = snapshot.revision >= revision;
+    online = snapshot.revision >= revisionAtStart;
   } catch {
     // Keep the last known, internally consistent snapshot visible.
   }

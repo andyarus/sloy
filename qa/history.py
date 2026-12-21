@@ -86,6 +86,56 @@ def verify(page, url, ledger):
     expect(page.locator("#catalog-title")).to_be_focused()
 
 
+def verify_refresh(page, url, db):
+    # No timer polls while the two manual refreshes are in flight.
+    page.clock.install(time=1_700_000_000)
+    page.clock.pause_at(1_700_000_060)
+    page.goto(url)
+    sync = page.locator("#sync")
+    expect(sync).to_have_text("Данные актуальны")
+    pending = db.start(100, "overlap-read")
+    older = db.state()
+    db.settle(pending["id"], "succeed")
+    newer = db.state()
+
+    # The second GET reads first, but arrives last. Use actual ledger
+    # snapshots and control only their delivery to the refresh handler.
+    page.evaluate("""async ([older, newer]) => {
+        const original = window.fetch;
+        let release;
+        const delayed = new Promise(resolve => { release = resolve; });
+        const responses = [Response.json(newer), delayed];
+        window.fetch = () => responses.shift();
+        try {
+            const first = refresh();
+            const second = refresh();
+            await first;
+            release(Response.json(older));
+            await second;
+        } finally {
+            window.fetch = original;
+        }
+    }""", [older, newer])
+    expect(sync).to_have_attribute("data-revision", str(newer["revision"]))
+    expect(sync).to_have_text("Данные актуальны", timeout=1000)
+    expect(page.locator("#offline")).to_be_hidden()
+
+    # A snapshot already behind at dispatch is not a normal overlap.
+    page.route("**/api/state", lambda route: route.fulfill(json=older), times=1)
+    page.evaluate("refresh()")
+    expect(page.locator("#offline")).to_be_visible()
+    expect(sync).to_have_attribute("data-revision", str(newer["revision"]))
+    page.evaluate("refresh()")
+    expect(sync).to_have_text("Данные актуальны")
+
+    # A subsequent failed request still needs to warn the buyer.
+    page.route("**/api/state", lambda route: route.abort(), times=1)
+    page.evaluate("refresh()")
+    expect(sync).to_have_text("Нет связи")
+    page.evaluate("refresh()")
+    expect(sync).to_have_text("Данные актуальны")
+
+
 def main():
     with TemporaryDirectory() as tmp, sync_playwright() as runner:
         db = Ledger(Path(tmp) / "history.sqlite3")
@@ -95,7 +145,10 @@ def main():
             try:
                 browser = runner.chromium.launch(executable_path=os.getenv("CHROMIUM"))
                 page = browser.new_page(viewport={"width": 320, "height": 700})
-                verify(page, f"http://127.0.0.1:{server.server_port}/", db)
+                url = f"http://127.0.0.1:{server.server_port}/"
+                verify(page, url, db)
+                page.close()
+                verify_refresh(browser.new_page(), url, db)
                 browser.close()
             finally:
                 server.shutdown()
