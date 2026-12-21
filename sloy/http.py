@@ -83,15 +83,20 @@ class Handler(BaseHTTPRequestHandler):
         self.request_version = self.protocol_version
         self.reply(code, {"error": "invalid"})
 
-    def reply(self, status, data, mime="application/json", reason=None):
-        if mime == "application/json":
+    def reply(self, status, data, mime="application/json", reason=None, tag=None):
+        if status == 304:
+            body = b""
+        elif mime == "application/json":
             body = json.dumps(data, allow_nan=False).encode()
         else:
             body = data
         self.log_result(status, reason or (data["error"] if status >= 400 else None))
         self.send_response_only(status)
         self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
+        if tag:
+            self.send_header("ETag", tag)
         self.send_header("Connection", "close")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
@@ -121,7 +126,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/state":
             self.operation = "state"
-            self.reply(200, self.server.ledger.state())
+            validator = self.headers.get("If-None-Match", "")
+            match = re.fullmatch(r'W/"([0-9a-f]{32})-(0|[1-9][0-9]{0,8})"', validator)
+            if match and match[1] == self.server.epoch:
+                state = self.server.ledger.state(unchanged=int(match[2]))
+                if state is None:
+                    return self.reply(304, None, tag=validator)
+            else:
+                state = self.server.ledger.state()
+            tag = 'W/"{}-{}"'.format(self.server.epoch, state["revision"]) if "revision" in state else None
+            self.reply(200, state, tag=tag)
         elif self.path in ASSETS:
             self.operation = "static"
             name, mime = ASSETS[self.path]
@@ -226,6 +240,7 @@ class Server(ThreadingHTTPServer):
 def make_server(ledger, port=8000):
     server = Server(("127.0.0.1", port), Handler)
     server.slots = threading.BoundedSemaphore(32)
+    server.epoch = uuid.uuid4().hex
     server.ledger = ledger
     server.hosts = {f"{host}:{server.server_port}" for host in ("localhost", "127.0.0.1")}
     if server.server_port == 80:

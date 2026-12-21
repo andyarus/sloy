@@ -79,9 +79,11 @@ class Ledger:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
 
-    def state(self):
+    def state(self, *, unchanged=None):
         with self._transaction(write=False) as db:
             snapshot = dict(db.execute("SELECT revision, balance FROM wallet").fetchone())
+            if snapshot["revision"] == unchanged:
+                return None
             snapshot["payments"] = [dict(row) for row in db.execute(
                 "SELECT id, amount, status FROM payments ORDER BY seq DESC")]
             snapshot["entries"] = [dict(row) for row in db.execute(
