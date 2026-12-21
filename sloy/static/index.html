@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Слой · Цифровые издания</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip">К содержанию</a>
+  <header>
+    <div class="wrap masthead">
+      <h1>
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="currentColor" d="M0 10 23 0l13 6-23 10zm0 9 8-3.5 5 2.2 15-6.5 8 3.8-23 10zm0 9 8-3.5 5 2.2 15-6.5 8 3.8-23 10z"/>
+        </svg>
+        Слой
+      </h1>
+      <nav aria-label="Разделы">
+        <a href="#wallet">Кошелёк</a>
+        <a href="#catalog">Издания</a>
+        <a href="#history">История</a>
+      </nav>
+      <div class="sync-box">
+        <span id="sync" role="status">Загрузка…</span>
+        <button id="refresh" class="icon" aria-label="Обновить данные" title="Обновить данные">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 3v7h-7m7-1a9 9 0 1 0 0 6"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <noscript>Для оплаты и просмотра кошелька включите JavaScript.</noscript>
+    <p id="offline" class="alert" role="alert" hidden>Не удалось обновить данные. Статусы и баланс могут устареть. Проверьте соединение и нажмите «Обновить данные».</p>
+    <section id="wallet" aria-label="Кошелёк">
+      <div class="funds">
+        <svg class="engraving" aria-hidden="true" viewBox="0 0 440 280"></svg>
+        <h2>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+            <path d="M21 10V6H5a2 2 0 0 1 0-4h13v4M3 4v15a2 2 0 0 0 2 2h16v-5"/>
+            <rect x="14" y="10" width="8" height="6" rx="2"/>
+            <circle cx="17.5" cy="13" r=".5"/>
+          </svg>
+          Доступный баланс
+        </h2>
+        <div id="balance" role="status" aria-label="Баланс в долларах США">—</div>
+        <p>Кошелёк <span>USD</span></p>
+      </div>
+      <form id="topup" novalidate>
+        <div class="heading">
+          <h2>Пополнение</h2>
+          <span class="stripe">stripe <small>ТЕСТ</small></span>
+        </div>
+        <div class="fields">
+          <label class="input">
+            <span class="sr">Сумма в долларах США</span>
+            <span aria-hidden="true">$</span>
+            <input id="amount" type="text" inputmode="decimal" autocomplete="off" value="60"
+                   aria-describedby="amount-error">
+          </label>
+          <button id="start" class="primary" disabled>Пополнить</button>
+        </div>
+        <div id="amount-error" role="alert" class="error" hidden></div>
+        <div class="shortcuts" role="group" aria-label="Выбрать сумму">
+          <button type="button" data-amount="20">$20</button>
+          <button type="button" data-amount="40">$40</button>
+          <button type="button" data-amount="60">$60</button>
+          <button type="button" data-amount="100">$100</button>
+        </div>
+        <p class="muted">Имитатор Stripe. Выберите исход платежа сами. Реальных списаний нет.</p>
+      </form>
+    </section>
+    <div id="unresolved" role="status"></div>
+    <div id="start-note" role="status" class="note"></div>
+    <section id="attempts" hidden aria-labelledby="attempts-title">
+      <h2 id="attempts-title">Пополнения</h2>
+      <ul id="payments" class="rows" aria-label="Все попытки пополнения"></ul>
+    </section>
+
+    <section id="catalog" aria-labelledby="catalog-title">
+      <div class="heading">
+        <h2 id="catalog-title">Цифровые издания</h2>
+        <button id="race" class="outline" disabled>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M2 7h19m-5-5 5 5-5 5M2 17h19m-5-5 5 5-5 5"/>
+          </svg>
+          Оплатить A и B одновременно
+        </button>
+      </div>
+      <div class="books">
+        <article id="order-A" aria-label="Заказ A, Орбита">
+          <div class="cover orbit" aria-hidden="true">
+            <b>Орбита</b><small>01</small><i></i>
+          </div>
+        </article>
+        <article id="order-B" aria-label="Заказ B, Рельеф">
+          <div class="cover relief" aria-hidden="true">
+            <b>Рельеф</b><small>02</small><i></i>
+          </div>
+        </article>
+        <article id="order-C" aria-label="Заказ C, Модуль">
+          <div class="cover module" aria-hidden="true">
+            <b>Модуль</b><small>03</small><i></i>
+          </div>
+        </article>
+      </div>
+      <p class="muted rules">До выдачи издания можно отменить заказ и вернуть всю сумму. После выдачи или возврата заказ закрыт.</p>
+    </section>
+
+    <section id="history" aria-labelledby="history-title">
+      <div class="heading">
+        <h2 id="history-title">История операций</h2>
+        <span class="muted">USD · Новые сверху</span>
+      </div>
+      <p id="empty">Получаем историю…</p>
+      <ol id="entries" class="rows"></ol>
+    </section>
+    <section id="feedback" hidden aria-labelledby="feedback-title">
+      <h2 id="feedback-title">Ответы на запросы</h2>
+      <p class="muted">Только на этой странице до перезагрузки. Текущие статусы показаны у заказов и пополнений.</p>
+      <ol id="results" class="rows"></ol>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>Слой · Тестовый магазин</span>
+    <a href="#wallet">К кошельку ↑</a>
+  </footer>
+  <template id="description">
+    <div class="book-info">
+      <div class="heading"><h3></h3><strong class="price"></strong></div>
+      <div class="meta"><span class="number"></span><span class="status"></span></div>
+      <p class="warning muted" hidden>После выдачи вернуть деньги нельзя.</p>
+      <div class="actions"></div>
+      <div class="note" role="status"></div>
+    </div>
+  </template>
+</body>
+</html>
