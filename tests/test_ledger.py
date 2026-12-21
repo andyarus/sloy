@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 from sloy.ledger import DomainError, Ledger
@@ -20,10 +21,14 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaises(DomainError) as error:
             command(*args)
         self.assertEqual(error.exception.code, code)
+        self.assertEqual(str(error.exception), code)
+        expected_status = {"invalid": 400, "missing": 404}.get(code, 409)
+        self.assertEqual(error.exception.status, expected_status)
         self.assertEqual(before, self.wallet.state())
 
     def test_abandoned_payment_and_delivery_of_duplicates(self):
         first = self.wallet.start(6000, "browser-1")
+        self.assertRegex(first["id"], r"^pi_[0-9a-f]{32}\Z")
         self.assertEqual(first["status"], "processing")
         phone = Ledger(self.path)
         self.assertEqual(phone.state(), dict(self.wallet.state(), balance=0,
@@ -120,6 +125,40 @@ class LedgerTest(unittest.TestCase):
             self.assertEqual(outcomes, ["refunded", "ok:refunded"])
             self.outcome(10000, "refunded", [("debit", -8000), ("refund", 8000)])
 
+    def test_reserved_writer_allows_snapshots_but_blocks_payment(self):
+        wallet = Ledger(self.path, timeout=0)
+        before = wallet.state()
+        with closing(sqlite3.connect(self.path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            self.assertEqual(wallet.state(), before)
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                wallet.start(8000, "retry-key")
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            writer.rollback()
+        self.assertEqual(wallet.state(), before)
+        payment = wallet.start(8000, "retry-key")
+        self.assertEqual(wallet.state()["payments"], [payment])
+
+    def test_reader_blocks_commit_and_retry_charges_once(self):
+        self.fund()
+        wallet = Ledger(self.path, timeout=0)
+        before = wallet.state()
+        with closing(sqlite3.connect(self.path)) as reader:
+            # In rollback journal mode a shared read lock blocks commit, not BEGIN IMMEDIATE.
+            reader.execute("PRAGMA journal_mode=DELETE")
+            reader.execute("BEGIN")
+            reader.execute("SELECT balance FROM wallet").fetchone()
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                wallet.order("A", "pay")
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            reader.rollback()
+        self.assertEqual(wallet.state(), before)
+        paid = wallet.order("A", "pay")
+        self.assertEqual(paid, {"id": "A", "price": 8000, "status": "paid"})
+        self.assertEqual(wallet.order("A", "pay"), paid)
+        self.assertEqual(wallet.state()["revision"], before["revision"] + 1)
+        self.outcome(2000, "paid", [("debit", -8000)])
+
     def test_error_during_posting_rolls_back_status(self):
         self.fund()
         before = self.wallet.state()
@@ -154,7 +193,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(self.wallet.state()["revision"], 2)
 
     def test_boundaries_and_bad_inputs(self):
-        self.wallet.start(1_000_000, "z" * 80)
+        self.wallet.start(1_000_000, "Zz" * 40)
         for value in (True, None, "100", 1.5, 0, -1, 1_000_001, 2**100):
             self.rejected("invalid", self.wallet.start, value, "valid-key")
         for key in (2, "k" * 7, "k" * 81, "a bad key"):
