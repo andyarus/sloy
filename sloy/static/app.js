@@ -66,6 +66,8 @@ function updateActions(item, parent, choices) {
     button.addEventListener("click", () => {
       if (button.ariaDisabled === "true") return;
       // A second tap on Pay can land here after the buttons change.
+      if (action === "cancel" && item.status === "paid" &&
+          !window.confirm(`Отменить заказ ${item.id}? Деньги вернутся в кошелёк, заказ закроется.`)) return;
       if (action === "deliver" &&
           !window.confirm(`Получить «${titles[item.id]}»? После выдачи вернуть деньги нельзя.`)) return;
       const batch = action === "race" ? ["pay", "cancel"] : [action];
