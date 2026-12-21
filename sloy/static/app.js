@@ -21,6 +21,7 @@ const problems = {
   limit: "Достигнут лимит числа пополнений.", conflict: "Операция уже завершилась с другим исходом.",
   missing: "Запись не найдена.", invalid: "Проверьте данные запроса.",
   busy: "Сервер занят. Повторите запрос.",
+  internal: "Ошибка сервера. Сверьте состояние кошелька.",
   unknown: "Ответ не получен. Обновите данные и проверьте статус.",
 };
 
@@ -58,11 +59,15 @@ function updateActions(item, parent, choices) {
   status.dataset.state = item.status;
   status.textContent = states[item.status];
   const actions = parent.querySelector(".actions");
+  const context = titles[item.id] ? "Заказ " + item.id : paymentName(item.id) + ", " + money(item.amount);
+  actions.setAttribute("role", "group");
+  actions.setAttribute("aria-label", context);
   const focused = actions.contains(document.activeElement);
   actions.replaceChildren();
   for (const [action, label, style] of choices) {
     const button = element("button", label, style);
     button.dataset.action = action;
+    button.setAttribute("aria-description", context);
     button.addEventListener("click", () => {
       if (button.ariaDisabled === "true") return;
       // A second tap on Pay can land here after the buttons change.
@@ -103,7 +108,7 @@ function renderOrder(order) {
   updateActions(order, book, options[order.status]);
 }
 
-function renderPayment(payment) {
+function renderPayment(payment, older = false) {
   let item = document.getElementById(payment.id);
   if (!item) {
     item = element("li");
@@ -115,7 +120,9 @@ function renderPayment(payment) {
     const note = element("div", "", "note");
     note.setAttribute("role", "status");
     item.append(info, element("span", "", "status"), element("div", "", "actions"), note);
-    $("#payments").prepend(item);
+    const list = $("#payments");
+    if (older) list.append(item);
+    else list.prepend(item);
   }
   const options = {
     processing: [["succeed", "Подтвердить", "primary"], ["fail", "Отклонить", "outline"]],
@@ -143,6 +150,48 @@ function movement(entry) {
   return row;
 }
 
+// Both lists only grow at the front. A refresh must not discard rows the
+// reader already opened or detach a payment button with keyboard focus.
+function progressiveList(id, label, insert, update) {
+  const list = document.getElementById(id);
+  const more = element("button", "", "outline");
+  more.id = "more-" + id;
+  more.hidden = true;
+  more.setAttribute("aria-controls", id);
+  list.after(more);
+  const batch = 50;
+  let rows = [];
+  function toggle() {
+    const left = rows.length - list.childElementCount;
+    more.hidden = left <= 0;
+    more.textContent = label + " (" + Math.min(batch, left) + " из " + left + ")";
+  }
+  more.addEventListener("click", () => {
+    const start = list.childElementCount;
+    rows.slice(start, start + batch).forEach(row => insert(row, true));
+    toggle();
+    const first = list.children[start];
+    first.tabIndex = -1;
+    first.focus();
+  });
+  return next => {
+    const added = next.length - rows.length;
+    rows = next;
+    // Only statuses can change on existing payment rows.
+    if (update) rows.slice(added, added + list.childElementCount).forEach(row => update(row));
+    const count = list.childElementCount ? added : Math.min(added, batch);
+    rows.slice(0, count).reverse().forEach(row => insert(row, false));
+    toggle();
+  };
+}
+
+const showPayments = progressiveList("payments", "Ещё пополнения", renderPayment, renderPayment);
+const showEntries = progressiveList("entries", "Ещё операции", (entry, older) => {
+  const list = $("#entries");
+  if (older) list.append(movement(entry));
+  else list.prepend(movement(entry));
+});
+
 // Only a complete GET snapshot publishes wallet state. POST responses describe
 // individual commands and can arrive in a different order from their commits.
 let revision = -1;
@@ -159,20 +208,18 @@ function render(state) {
   $("#balance").classList.toggle("long", balance.length > 7);
   state.orders.forEach(renderOrder);
   $("#race").disabled = false;
+  const raceFocused = document.activeElement === $("#race");
   $("#race").hidden = state.orders.some(order => order.id !== "C" && order.status !== "new");
+  if (raceFocused && $("#race").hidden) {
+    const heading = $("#catalog-title");
+    heading.tabIndex = -1;
+    heading.focus({preventScroll: true});
+  }
   $("#attempts").hidden = !state.payments.length;
-  state.payments.slice().reverse().forEach(renderPayment);
+  showPayments(state.payments);
   $("#empty").textContent = "Здесь появятся зачисления, покупки и возвраты.";
   $("#empty").hidden = state.entries.length > 0;
-  const history = document.createDocumentFragment();
-  // History is append-only and delivered newest first.
-  const previous = Number($("#entries").dataset.latest || 0);
-  for (const entry of state.entries) {
-    if (entry.id <= previous) break;
-    history.append(movement(entry));
-  }
-  $("#entries").prepend(history);
-  $("#entries").dataset.latest = state.entries[0]?.id || 0;
+  showEntries(state.entries);
   validator = state.validator;
   revision = state.revision;
   $("#sync").dataset.revision = revision;
@@ -191,6 +238,7 @@ async function request(path, data) {
   const body = await response.json();
   if (path === "state") body.validator = response.headers.get("ETag");
   if (!response.ok && !body.error) throw new Error("Unexpected response");
+  if (body.error === "internal") body.requestId = response.headers.get("X-Request-ID");
   return body;
 }
 
@@ -224,7 +272,8 @@ async function post(path, data, action, id) {
     result = {error: "unknown"};
   }
   const code = result.error || result.status;
-  const message = result.error ? problems[code] || problems.unknown : accepted[action] || states[code];
+  let message = result.error ? problems[code] || problems.unknown : accepted[action] || states[code];
+  if (result.requestId) message += " Запрос " + result.requestId;
   const ref = result.id || id;
   const title = titles[ref] ? "Заказ " + ref : ref ? paymentName(ref) : money(data.amount);
   const row = element("li");
@@ -304,6 +353,7 @@ function storageWarning() {
 }
 
 let creating = false;
+let recentCreation;
 async function createPayment(data) {
   if (creating) return;
   try {
@@ -316,6 +366,7 @@ async function createPayment(data) {
   submit.disabled = true;
   startNote.textContent = "Создаём платёж…";
   const result = await post("payments", data, "start");
+  if (!result.error) recentCreation = {amount: data.amount, at: performance.now()};
   startNote.textContent = result.error ? result.message : paymentName(result.id) + " сохранён.";
   try {
     if (!result.error || ["invalid", "conflict", "limit"].includes(result.error)) localStorage.removeItem(prefix + data.key);
@@ -351,6 +402,8 @@ $("#topup").addEventListener("submit", event => {
     input.focus();
     return;
   }
+  if (recentCreation?.amount === amount && performance.now() - recentCreation.at < 600 &&
+      !window.confirm(`Только что создан платёж на ${money(amount)}. Создать ещё один?`)) return;
   createPayment({amount, key: crypto.randomUUID()});
 });
 
