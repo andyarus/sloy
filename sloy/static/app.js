@@ -66,6 +66,8 @@ function updateActions(item, parent, choices) {
     button.addEventListener("click", () => {
       if (button.ariaDisabled === "true") return;
       // A second tap on Pay can land here after the buttons change.
+      if (action === "cancel" && item.status === "paid" &&
+          !window.confirm(`Отменить заказ ${item.id}? Деньги вернутся в кошелёк, заказ закроется.`)) return;
       if (action === "deliver" &&
           !window.confirm(`Получить «${titles[item.id]}»? После выдачи вернуть деньги нельзя.`)) return;
       const batch = action === "race" ? ["pay", "cancel"] : [action];
@@ -144,8 +146,14 @@ function movement(entry) {
 // Only a complete GET snapshot publishes wallet state. POST responses describe
 // individual commands and can arrive in a different order from their commits.
 let revision = -1;
+let validator;
 function render(state) {
-  if (state.revision <= revision) return;
+  if (state.revision < revision) return;
+  if (state.revision === revision) {
+    // An unchanged wallet may have a new validator after a restart.
+    if (state.validator) validator = state.validator;
+    return;
+  }
   const balance = money(state.balance);
   if ($("#balance").textContent !== balance) $("#balance").textContent = balance;
   $("#balance").classList.toggle("long", balance.length > 7);
@@ -165,6 +173,7 @@ function render(state) {
   }
   $("#entries").prepend(history);
   $("#entries").dataset.latest = state.entries[0]?.id || 0;
+  validator = state.validator;
   revision = state.revision;
   $("#sync").dataset.revision = revision;
 }
@@ -176,8 +185,11 @@ async function request(path, data) {
     options.headers = {"Content-Type": "application/json"};
     options.body = JSON.stringify(data);
   }
+  if (path === "state" && validator) options.headers = {"If-None-Match": validator};
   const response = await fetch("/api/" + path, options);
+  if (response.status === 304 && path === "state") return {revision};
   const body = await response.json();
+  if (path === "state") body.validator = response.headers.get("ETag");
   if (!response.ok && !body.error) throw new Error("Unexpected response");
   return body;
 }
