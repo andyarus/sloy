@@ -44,6 +44,8 @@ python -m sloy
 
 ### Проверки
 
+[Расширенные проверки, результаты и ограничения](docs/verification.md)
+
 ```sh
 python -m unittest -v
 python -m qa.load
